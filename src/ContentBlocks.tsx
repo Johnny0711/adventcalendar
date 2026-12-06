@@ -60,14 +60,14 @@ export function ContentBlocks({ content }: { content: DayContent }) {
             );
           case 'image':
             return (
-              <figure key={index}>
+              <figure className="media-frame" key={index}>
                 <img src={url} alt={block.alt ?? ''} loading="lazy" />
                 {block.alt && <figcaption>{block.alt}</figcaption>}
               </figure>
             );
           case 'video':
             return (
-              <figure key={index}>
+              <figure className="media-frame" key={index}>
                 <video
                   src={url}
                   controls
