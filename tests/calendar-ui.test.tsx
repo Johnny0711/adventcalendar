@@ -255,6 +255,13 @@ describe('house calendar and protected door transitions', () => {
         { type: 'audio', src: 'hello.mp3', caption: 'Listen' },
         { type: 'file', src: 'invite.pdf', label: 'An invitation' },
         {
+          type: 'html',
+          src: 'crossword.html',
+          title: 'Our crossword',
+          height: 800,
+          caption: 'A little puzzle',
+        },
+        {
           type: 'link',
           url: 'https://example.com/playlist',
           label: 'Open playlist',
@@ -281,6 +288,15 @@ describe('house calendar and protected door transitions', () => {
     expect(host.querySelector('.blocks a')?.getAttribute('href')).toBe(
       '/api/media/1/invite.pdf',
     );
+    const puzzle = host.querySelector('iframe');
+    expect(puzzle?.getAttribute('src')).toBe('/api/media/1/crossword.html');
+    expect(puzzle?.getAttribute('title')).toBe('Our crossword');
+    expect(puzzle?.getAttribute('height')).toBe('800');
+    expect(puzzle?.getAttribute('sandbox')).toBe('allow-scripts');
+    expect(puzzle?.getAttribute('referrerpolicy')).toBe('no-referrer');
+    expect(puzzle?.getAttribute('loading')).toBe('lazy');
+    expect(puzzle?.hasAttribute('srcdoc')).toBe(false);
+    expect(host.textContent).toContain('A little puzzle');
     const externalLink = host.querySelector(
       'a[href="https://example.com/playlist"]',
     );

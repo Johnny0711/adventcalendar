@@ -7,6 +7,10 @@ export const filename = z
     /^[a-zA-Z0-9][a-zA-Z0-9_-]*\.(webp|png|jpg|jpeg|gif|mp4|webm|mp3|m4a|ogg|wav|pdf)$/,
   );
 const text = z.string().min(1).max(30000);
+export const htmlFilename = z
+  .string()
+  .regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]*\.html$/);
+export const mediaFilename = z.union([filename, htmlFilename]);
 export const contentSchema = z
   .object({
     day: z.number().int().min(1).max(24),
@@ -16,6 +20,15 @@ export const contentSchema = z
         z.discriminatedUnion('type', [
           z.object({ type: z.literal('text'), content: text }).strict(),
           z.object({ type: z.literal('letter'), content: text }).strict(),
+          z
+            .object({
+              type: z.literal('html'),
+              src: htmlFilename,
+              title: z.string().min(1).max(200),
+              height: z.number().int().min(300).max(1600).optional(),
+              caption: z.string().max(500).optional(),
+            })
+            .strict(),
           z
             .object({
               type: z.literal('image'),

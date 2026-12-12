@@ -42,6 +42,8 @@ For Day 1, put `winter.jpg` in `private/media/01/` and add an image block to `pr
 
 Blocks appear in the order you list them. Use lowercase file extensions and put just the filename in `src`. Add an optional `alt` for a description and caption. Reopen the door to see your edits. [See examples for every block type](docs/operations.md#write-the-surprises).
 
+Interactive HTML puzzles can be embedded too: put `crossword.html` in the same private media folder and add `{"type":"html","src":"crossword.html","title":"Our crossword","height":800}` to `blocks`. Use a self-contained HTML file with its CSS and JavaScript included. It runs in a protected, sandboxed iframe; external scripts, API calls and browser storage are unavailable. [HTML puzzle details and upload commands](docs/operations.md#interactive-html-puzzles).
+
 ## Deploy or update
 
 | If you're…                         | Start here                                                                                                                           |

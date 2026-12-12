@@ -105,9 +105,38 @@ This Day 1 example shows each supported block type.
 }
 ```
 
-Put corresponding files in `private/media/01/`. Repeat image blocks for a gallery. Allowed filenames contain ASCII letters, digits, `_` and `-`, with one lowercase extension: `webp`, `png`, `jpg`, `jpeg`, `gif`, `mp4`, `webm`, `mp3`, `m4a`, `ogg`, `wav`, `pdf`. No paths, URLs, HTML, SVG or executable files. Media must be explicitly referenced by that day's content. Directory realpaths are checked to reject symlink escapes. Only trusted operators may write private storage; do not change symlinks while requests run.
+Put corresponding files in `private/media/01/`. Repeat image blocks for a gallery. Allowed filenames contain ASCII letters, digits, `_` and `-`, with one lowercase extension: `webp`, `png`, `jpg`, `jpeg`, `gif`, `mp4`, `webm`, `mp3`, `m4a`, `ogg`, `wav`, `pdf`. The dedicated `html` block additionally allows `.html` files; passive image/file blocks cannot reference HTML. No paths, remote media URLs, SVG or other executable files. Media must be explicitly referenced by that day's content. Directory realpaths are checked to reject symlink escapes. Only trusted operators may write private storage; do not change symlinks while requests run.
 
-Use WebP/JPEG at sensible mobile resolutions, MP4 with H.264/AAC for broad iPhone support, and compressed audio. Videos/audio use authenticated byte-range streaming and metadata preload. Images lazy-load. The optional `alt` field supplies an image description and a visible caption. Omit it for decorative images. Quiz answers are delivered to an authorized browser along with the question; this is a personal interaction, not a cheat-resistant examination. Choices are local component state and are not saved or sent anywhere. No raw HTML or Markdown execution is supported.
+Use WebP/JPEG at sensible mobile resolutions, MP4 with H.264/AAC for broad iPhone support, and compressed audio. Videos/audio use authenticated byte-range streaming and metadata preload. Images lazy-load. The optional `alt` field supplies an image description and a visible caption. Omit it for decorative images. Quiz answers are delivered to an authorized browser along with the question; this is a personal interaction, not a cheat-resistant examination. Choices are local component state and are not saved or sent anywhere. Text blocks do not execute HTML or Markdown; interactive HTML uses the separate sandboxed block below.
+
+### Interactive HTML puzzles
+
+For a crossword or other self-contained interactive document, put `crossword.html` in `private/media/01/` and add a block to `private/content/01.json`:
+
+```json
+{
+  "type": "html",
+  "src": "crossword.html",
+  "title": "Our crossword",
+  "height": 800,
+  "caption": "A little puzzle for you"
+}
+```
+
+`title` is required for accessibility. `height` is optional (default 720 pixels, integer 300–1600), as is `caption`. The frame fills the content column and scrolls inside if necessary. The HTML should include a mobile viewport and responsive styles for comfortable phone use.
+
+Use a **trusted, standalone HTML export** with its scripts/styles embedded in the file. Inline JavaScript, CSS, SVG markup and data-URL media can work inside the iframe. External libraries, separate `.js`/`.css` files, Google Fonts, relative media files, module imports and API requests are blocked. Embed needed assets directly or adapt the export first. The sandbox does not grant same-origin access, browser storage/cookies, parent-page access, popups, top-level navigation, form submissions or browser dialogs. A puzzle that depends on `localStorage` must handle its absence; unsaved answers reset on reload. Sandbox isolation follows the browser's [iframe](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/iframe) and [CSP sandbox](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/sandbox) mechanisms.
+
+Both the iframe and HTTP response enforce `sandbox allow-scripts`, without `allow-same-origin`. The HTML endpoint checks session expiry, the day grant, revocation, release date and content references exactly like other private media. It returns `no-store` and a document-specific CSP, permitting same-origin embedding but blocking network resource loads and nested frames. The main app keeps its strict script policy. Direct navigation to the HTML endpoint remains authenticated and sandboxed; only trusted operators should supply executable puzzle content. Do not mount the media directory as public static storage.
+
+After deploying the new code once, copy both files into the running container on the server:
+
+```sh
+docker compose cp ./private/media/01/crossword.html advent:/app/private/media/01/crossword.html
+docker compose cp ./private/content/01.json advent:/app/private/content/01.json
+```
+
+The local source files in these commands must already be on the server (for example uploaded via Tailscale/SCP). The target day folder is created during initialization. Upload HTML first, then its JSON reference, and reopen the day. Content-only edits require no rebuild, restart, QR rotation or database migration. Keep the files out of Git just like other private content.
 
 A coupon needs only a `title`. Add a `description`, a six-digit hex accent `color`, an emoji or short symbol in `icon`, or a local image filename in `src`. Put the image in the same day's media folder. Add `alt` to describe the coupon photo for screen readers.
 

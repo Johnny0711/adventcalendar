@@ -679,6 +679,16 @@ h2 {
   margin: 0;
   padding: 8px 12px;
 }
+.blocks .interactive-content {
+  width: 100%;
+}
+.interactive-frame {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: #fff;
+  color-scheme: light;
+}
 .blocks audio {
   display: block;
   width: 100%;

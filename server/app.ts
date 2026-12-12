@@ -10,7 +10,7 @@ import path from 'node:path';
 import type { FastifyRequest } from 'fastify';
 import { config, released, type Config } from './config.js';
 import { database, hash, secret, type DB } from './db.js';
-import { filename, loadContent, safeFile } from './content.js';
+import { mediaFilename, loadContent, safeFile } from './content.js';
 const validSecret = /^[A-Za-z0-9_-]{43}$/;
 const dayNumber = (s: string) =>
   /^(0?[1-9]|1[0-9]|2[0-4])$/.test(s) ? Number(s) : 0;
@@ -37,6 +37,7 @@ export async function buildApp(
         imgSrc: ["'self'"],
         mediaSrc: ["'self'"],
         connectSrc: ["'self'"],
+        frameSrc: ["'self'"],
         fontSrc: ["'self'"],
         objectSrc: ["'none'"],
         baseUri: ["'none'"],
@@ -198,13 +199,14 @@ export async function buildApp(
     ogg: 'audio/ogg',
     wav: 'audio/wav',
     pdf: 'application/pdf',
+    html: 'text/html; charset=utf-8',
   };
   app.get<{ Params: { day: string; filename: string } }>(
     '/api/media/:day/:filename',
     async (req, reply) => {
       const day = dayNumber(req.params.day),
         name = req.params.filename;
-      if (!day || !filename.safeParse(name).success)
+      if (!day || !mediaFilename.safeParse(name).success)
         return reply.code(400).send({ error: 'Invalid media path' });
       if (!authorized(req, day))
         return reply
@@ -213,7 +215,12 @@ export async function buildApp(
       if (!released(day, c, now()))
         return reply.code(423).send({ error: 'Not yet' });
       const content = await loadContent(c.content, day);
-      if (!content.blocks.some((b) => 'src' in b && b.src === name))
+      const isHtml = name.endsWith('.html');
+      if (
+        !content.blocks.some(
+          (b) => 'src' in b && b.src === name && (!isHtml || b.type === 'html'),
+        )
+      )
         return reply.code(404).send({ error: 'Media not found' });
       let file;
       try {
@@ -224,6 +231,39 @@ export async function buildApp(
       const info = await stat(file);
       if (!info.isFile())
         return reply.code(404).send({ error: 'Media not found' });
+      if (isHtml) {
+        // Enforce isolation even when the file is opened directly, outside its iframe.
+        // No allow-same-origin: embedded scripts cannot read the parent or session.
+        reply
+          .type(mime.html)
+          .header(
+            'Content-Security-Policy',
+            [
+              "default-src 'none'",
+              "script-src 'unsafe-inline'",
+              "style-src 'unsafe-inline'",
+              'img-src data:',
+              'font-src data:',
+              'media-src data:',
+              "connect-src 'none'",
+              "frame-src 'none'",
+              "object-src 'none'",
+              "base-uri 'none'",
+              "form-action 'none'",
+              "frame-ancestors 'self'",
+              'sandbox allow-scripts',
+            ].join('; '),
+          )
+          .header('X-Frame-Options', 'SAMEORIGIN')
+          .header(
+            'Permissions-Policy',
+            'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
+          );
+        // Send complete documents only. Media ranges must not bypass document policy.
+        return reply
+          .header('Content-Length', info.size)
+          .send(createReadStream(file));
+      }
       reply.type(mime[name.split('.').pop()!]).header('Accept-Ranges', 'bytes');
       if (name.endsWith('.pdf'))
         reply.header('Content-Disposition', `attachment; filename="${name}"`);

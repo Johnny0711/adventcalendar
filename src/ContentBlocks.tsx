@@ -43,6 +43,21 @@ export function ContentBlocks({ content }: { content: DayContent }) {
             ? `/api/media/${content.day}/${encodeURIComponent(block.src)}`
             : '';
         switch (block.type) {
+          case 'html':
+            return (
+              <figure className="interactive-content media-frame" key={index}>
+                <iframe
+                  className="interactive-frame"
+                  src={url}
+                  title={block.title}
+                  height={block.height ?? 720}
+                  sandbox="allow-scripts"
+                  referrerPolicy="no-referrer"
+                  loading="lazy"
+                />
+                <figcaption>{block.caption ?? block.title}</figcaption>
+              </figure>
+            );
           case 'text':
             return (
               <p className="message" key={index}>

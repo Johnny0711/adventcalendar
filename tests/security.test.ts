@@ -59,6 +59,119 @@ describe('capability authentication and private resources', () => {
       headers: session ? { cookie: session } : {},
     });
   }
+  it('serves HTML only for an unlocked, enabled day with an isolated document policy', async () => {
+    const document =
+      '<!doctype html><meta charset="utf-8"><input id="answer"><script>document.getElementById("answer").value="hello"</script>';
+    await writeFile(
+      path.join(root, 'content/01.json'),
+      JSON.stringify({
+        day: 1,
+        title: 'Puzzle',
+        blocks: [
+          { type: 'html', src: 'crossword.html', title: 'Our crossword' },
+        ],
+      }),
+    );
+    await writeFile(path.join(root, 'media/01/crossword.html'), document);
+    const url = '/api/media/1/crossword.html';
+    expect((await app.inject(url)).statusCode).toBe(401);
+    const headers = { cookie: cookie(await scan()) };
+    const r = await app.inject({ url, headers });
+    expect(r.statusCode).toBe(200);
+    expect(r.body).toBe(document);
+    expect(r.headers['content-type']).toBe('text/html; charset=utf-8');
+    expect(r.headers['cache-control']).toBe('no-store');
+    expect(r.headers['referrer-policy']).toBe('no-referrer');
+    expect(r.headers['x-frame-options']).toBe('SAMEORIGIN');
+    const csp = String(r.headers['content-security-policy']);
+    for (const directive of [
+      "default-src 'none'",
+      "connect-src 'none'",
+      "frame-src 'none'",
+      "frame-ancestors 'self'",
+      "script-src 'unsafe-inline'",
+      'sandbox allow-scripts',
+    ])
+      expect(csp).toContain(directive);
+    expect(csp).not.toContain('allow-same-origin');
+    expect(csp).not.toContain('unsafe-eval');
+    expect(
+      (await app.inject({ url, headers: { ...headers, range: 'bytes=0-10' } }))
+        .statusCode,
+    ).toBe(200);
+    expect(
+      (await app.inject({ url: '/api/media/1/unlisted.html', headers }))
+        .statusCode,
+    ).toBe(404);
+    expect(
+      (
+        await app.inject({
+          url: '/api/media/1/%2e%2e%2fcrossword.html',
+          headers,
+        })
+      ).statusCode,
+    ).toBe(400);
+    expect(
+      (await app.inject({ url: '/api/media/2/crossword.html', headers }))
+        .statusCode,
+    ).toBe(401);
+    db.prepare('UPDATE days SET enabled=0 WHERE day=1').run();
+    expect((await app.inject({ url, headers })).statusCode).toBe(401);
+  });
+  it('enforces expiry and date locking for HTML documents', async () => {
+    await writeFile(
+      path.join(root, 'content/01.json'),
+      JSON.stringify({
+        day: 1,
+        title: 'Puzzle',
+        blocks: [{ type: 'html', src: 'crossword.html', title: 'Puzzle' }],
+      }),
+    );
+    await writeFile(
+      path.join(root, 'media/01/crossword.html'),
+      '<html>Private puzzle</html>',
+    );
+    await app.close();
+    db = database(root);
+    const c = config({
+      NODE_ENV: 'test',
+      DATA_DIR: root,
+      CONTENT_DIR: path.join(root, 'content'),
+      MEDIA_DIR: path.join(root, 'media'),
+      DATE_LOCK: 'true',
+    });
+    clock = Date.parse('2026-11-30T21:59:59Z');
+    app = await buildApp(c, db, () => clock);
+    const headers = { cookie: cookie(await scan()) },
+      url = '/api/media/1/crossword.html';
+    expect((await app.inject({ url, headers })).statusCode).toBe(423);
+    clock += 1000;
+    expect((await app.inject({ url, headers })).statusCode).toBe(200);
+    clock = Date.parse('2027-02-02T00:00:00Z');
+    expect((await app.inject({ url, headers })).statusCode).toBe(401);
+  });
+  it('validates HTML references separately from passive media and constrains frame height', () => {
+    const block = {
+      type: 'html',
+      src: 'crossword.html',
+      title: 'Our crossword',
+    };
+    const valid = (candidate: unknown) =>
+      contentSchema.safeParse({ day: 1, title: 'Test', blocks: [candidate] })
+        .success;
+    expect(valid(block)).toBe(true);
+    for (const bad of [
+      { ...block, src: '../crossword.html' },
+      { ...block, src: 'https://example.com/puzzle.html' },
+      { ...block, src: 'puzzle.svg' },
+      { ...block, height: 299 },
+      { ...block, height: 1601 },
+      { ...block, title: '' },
+      { type: 'image', src: 'puzzle.html' },
+      { type: 'file', src: 'puzzle.html', label: 'Puzzle' },
+    ])
+      expect(valid(bad)).toBe(false);
+  });
   it('serves a coupon photo only after unlocking its door', async () => {
     const coupon = { type: 'coupon', title: 'Date night', src: 'date.jpg' };
     const day = { day: 1, title: 'Private title', blocks: [coupon] };
