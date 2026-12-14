@@ -79,6 +79,12 @@ This Day 1 example shows each supported block type.
     { "type": "image", "src": "memory.webp", "alt": "Describe your photo" },
     { "type": "video", "src": "message.mp4", "caption": "A small hello" },
     { "type": "audio", "src": "hello.mp3", "caption": "Press play" },
+    {
+      "type": "song",
+      "src": "our-song.mp3",
+      "title": "Our song",
+      "artist": "Artist name"
+    },
     { "type": "file", "src": "invitation.pdf", "label": "Your invitation" },
     {
       "type": "coupon",
@@ -108,6 +114,30 @@ This Day 1 example shows each supported block type.
 Put corresponding files in `private/media/01/`. Repeat image blocks for a gallery. Allowed filenames contain ASCII letters, digits, `_` and `-`, with one lowercase extension: `webp`, `png`, `jpg`, `jpeg`, `gif`, `mp4`, `webm`, `mp3`, `m4a`, `ogg`, `wav`, `pdf`. The dedicated `html` block additionally allows `.html` files; passive image/file blocks cannot reference HTML. No paths, remote media URLs, SVG or other executable files. Media must be explicitly referenced by that day's content. Directory realpaths are checked to reject symlink escapes. Only trusted operators may write private storage; do not change symlinks while requests run.
 
 Use WebP/JPEG at sensible mobile resolutions, MP4 with H.264/AAC for broad iPhone support, and compressed audio. Videos/audio use authenticated byte-range streaming and metadata preload. Images lazy-load. The optional `alt` field supplies an image description and a visible caption. Omit it for decorative images. Quiz answers are delivered to an authorized browser along with the question; this is a personal interaction, not a cheat-resistant examination. Choices are local component state and are not saved or sent anywhere. Text blocks do not execute HTML or Markdown; interactive HTML uses the separate sandboxed block below.
+
+### Songs and cover art
+
+Use a `song` block to display a player with a cover image, title, optional artist, and optional caption:
+
+```json
+{
+  "type": "song",
+  "src": "our-song.mp3",
+  "title": "Our song",
+  "artist": "Artist name",
+  "caption": "A little soundtrack for today"
+}
+```
+
+Only `type` and `src` are required; the default title is “Song”. Supported filenames end in `.mp3`, `.m4a`, `.ogg`, or `.wav`. Actual playback depends on the device's support for the audio codec. Put the file in the corresponding day's `private/media/01/` directory, just like other media. The compact player has a small cover thumbnail, title and artist, custom play/pause, mute and keyboard-accessible seeking controls, and elapsed/total time. It uses the browser's audio engine and never autoplays. Use your device's volume controls to adjust loudness.
+
+The server extracts embedded album artwork from the audio file on demand, preferring the front cover. Extraction runs on the server, so the browser does not download the entire song just to read its metadata. Files with no artwork, malformed/unsupported tags, or unsupported cover formats display a music-note placeholder while keeping the audio player available. A missing/unplayable audio file shows a playback error. Title and artist are set in JSON, rather than read from the audio tags.
+
+To override the embedded artwork, add `"cover": "cover.jpg"` to the block and put that image in the same private media directory. Allowed cover extensions are `.webp`, `.png`, `.jpg`, `.jpeg`, `.gif`; remote URLs, paths and SVG are rejected. A missing custom cover falls back to embedded artwork and then the placeholder. The player displays the image square and crops it to fit.
+
+`GET /api/media/:day/:filename/cover` serves embedded artwork only for a referenced `song` block. It checks session expiry, day permission, revocation, release date and safe file paths before reading metadata. Explicit `cover` files go through the ordinary protected media route and must be referenced by a song block. All artwork responses are `no-store`; no images are written to the public directory. Only raster images identified by their byte signatures are served. Embedded artwork above 5 MiB is skipped; individual metadata allocations are limited to 8 MiB and metadata entries to 5,000. These parser limits do not impose an overall process memory cap. Existing audio byte-range support is reused for seeking. No database migration or QR regeneration is required.
+
+After deploying the new code once, future song changes need only the JSON and media files copied into the private Docker volume. The existing `audio` block remains available for a simpler audio-only presentation.
 
 ### Interactive HTML puzzles
 

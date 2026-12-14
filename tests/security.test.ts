@@ -15,6 +15,7 @@ import { database, hash, secret } from '../server/db.js';
 import { buildApp } from '../server/app.js';
 import { initialize, generateQR } from '../scripts/manage.js';
 import { contentSchema } from '../server/content.js';
+import { coverPng, taggedSong } from './song-artwork-fixture.js';
 describe('capability authentication and private resources', () => {
   let root: string,
     db: ReturnType<typeof database>,
@@ -59,6 +60,147 @@ describe('capability authentication and private resources', () => {
       headers: session ? { cookie: session } : {},
     });
   }
+  async function prepareSong(cover?: string) {
+    await writeFile(
+      path.join(root, 'content/01.json'),
+      JSON.stringify({
+        day: 1,
+        title: 'Song',
+        blocks: [
+          {
+            type: 'song',
+            src: 'song.mp3',
+            title: 'Our song',
+            ...(cover ? { cover } : {}),
+          },
+        ],
+      }),
+    );
+    await writeFile(path.join(root, 'media/01/song.mp3'), taggedSong());
+    if (cover) await writeFile(path.join(root, 'media/01', cover), coverPng);
+  }
+  it('extracts real embedded cover art behind the same day authorization as audio', async () => {
+    await prepareSong('custom.png');
+    const url = '/api/media/1/song.mp3/cover';
+    expect((await app.inject(url)).statusCode).toBe(401);
+    expect((await app.inject('/api/media/1/custom.png')).statusCode).toBe(401);
+    const headers = { cookie: cookie(await scan()) };
+    const r = await app.inject({ url, headers });
+    expect(r.statusCode).toBe(200);
+    expect(r.headers['content-type']).toBe('image/png');
+    expect(r.rawPayload.equals(coverPng)).toBe(true);
+    expect(r.headers['cache-control']).toBe('no-store');
+    expect(r.headers['referrer-policy']).toBe('no-referrer');
+    expect(
+      (await app.inject({ url: '/api/media/1/custom.png', headers }))
+        .statusCode,
+    ).toBe(200);
+    const audio = await app.inject({
+      url: '/api/media/1/song.mp3',
+      headers: { ...headers, range: 'bytes=0-9' },
+    });
+    expect(audio.statusCode).toBe(206);
+    expect(audio.rawPayload.length).toBe(10);
+    expect(
+      (await app.inject({ url: '/api/media/2/song.mp3/cover', headers }))
+        .statusCode,
+    ).toBe(401);
+    expect(
+      (await app.inject({ url: '/api/media/1/unlisted.mp3/cover', headers }))
+        .statusCode,
+    ).toBe(404);
+    expect(
+      (await app.inject({ url: '/api/media/1/custom.png/cover', headers }))
+        .statusCode,
+    ).toBe(400);
+    expect(
+      (
+        await app.inject({
+          url: '/api/media/1/%2e%2e%2fsong.mp3/cover',
+          headers,
+        })
+      ).statusCode,
+    ).toBe(400);
+    db.prepare('UPDATE days SET enabled=0 WHERE day=1').run();
+    expect((await app.inject({ url, headers })).statusCode).toBe(401);
+  });
+  it('returns a safe no-cover response for missing, malformed, or active artwork while preserving audio access', async () => {
+    await prepareSong();
+    const headers = { cookie: cookie(await scan()) };
+    const url = '/api/media/1/song.mp3/cover';
+    for (const bytes of [
+      Buffer.from('bad metadata'),
+      taggedSong(
+        Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'),
+        'image/svg+xml',
+      ),
+      taggedSong(Buffer.alloc(6 * 1024 * 1024), 'image/png'),
+    ]) {
+      await writeFile(path.join(root, 'media/01/song.mp3'), bytes);
+      expect((await app.inject({ url, headers })).statusCode).toBe(404);
+      expect(
+        (await app.inject({ url: '/api/media/1/song.mp3', headers }))
+          .statusCode,
+      ).toBe(200);
+    }
+    await writeFile(
+      path.join(root, 'content/01.json'),
+      JSON.stringify({
+        day: 1,
+        title: 'Audio',
+        blocks: [{ type: 'audio', src: 'song.mp3' }],
+      }),
+    );
+    expect((await app.inject({ url, headers })).statusCode).toBe(404);
+  });
+  it('enforces date restrictions and session expiry on song artwork and custom covers', async () => {
+    await prepareSong('custom.png');
+    await app.close();
+    db = database(root);
+    const c = config({
+      NODE_ENV: 'test',
+      DATA_DIR: root,
+      CONTENT_DIR: path.join(root, 'content'),
+      MEDIA_DIR: path.join(root, 'media'),
+      DATE_LOCK: 'true',
+    });
+    clock = Date.parse('2026-11-30T21:59:59Z');
+    app = await buildApp(c, db, () => clock);
+    const headers = { cookie: cookie(await scan()) };
+    for (const url of [
+      '/api/media/1/song.mp3/cover',
+      '/api/media/1/custom.png',
+    ])
+      expect((await app.inject({ url, headers })).statusCode).toBe(423);
+    clock += 1000;
+    expect(
+      (await app.inject({ url: '/api/media/1/song.mp3/cover', headers }))
+        .statusCode,
+    ).toBe(200);
+    clock = Date.parse('2027-02-02T00:00:00Z');
+    for (const url of [
+      '/api/media/1/song.mp3/cover',
+      '/api/media/1/custom.png',
+    ])
+      expect((await app.inject({ url, headers })).statusCode).toBe(401);
+  });
+  it('validates song audio and cover filenames independently', () => {
+    const valid = (block: unknown) =>
+      contentSchema.safeParse({ day: 1, title: 'Test', blocks: [block] })
+        .success;
+    expect(valid({ type: 'song', src: 'our-song.mp3' })).toBe(true);
+    for (const src of ['song.m4a', 'song.ogg', 'song.wav'])
+      expect(valid({ type: 'song', src, cover: 'art.webp' })).toBe(true);
+    for (const block of [
+      { type: 'song', src: '../song.mp3' },
+      { type: 'song', src: 'https://example.com/song.mp3' },
+      { type: 'song', src: 'cover.jpg' },
+      { type: 'song', src: 'song.mp3', cover: '../cover.png' },
+      { type: 'song', src: 'song.mp3', cover: 'art.svg' },
+      { type: 'song', src: 'song.mp3', cover: 'song.mp3' },
+    ])
+      expect(valid(block)).toBe(false);
+  });
   it('serves HTML only for an unlocked, enabled day with an isolated document policy', async () => {
     const document =
       '<!doctype html><meta charset="utf-8"><input id="answer"><script>document.getElementById("answer").value="hello"</script>';

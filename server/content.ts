@@ -11,6 +11,8 @@ export const htmlFilename = z
   .string()
   .regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]*\.html$/);
 export const mediaFilename = z.union([filename, htmlFilename]);
+export const audioFilename = filename.regex(/\.(mp3|m4a|ogg|wav)$/);
+export const imageFilename = filename.regex(/\.(webp|png|jpg|jpeg|gif)$/);
 export const contentSchema = z
   .object({
     day: z.number().int().min(1).max(24),
@@ -47,6 +49,16 @@ export const contentSchema = z
             .object({
               type: z.literal('audio'),
               src: filename,
+              caption: z.string().max(500).optional(),
+            })
+            .strict(),
+          z
+            .object({
+              type: z.literal('song'),
+              src: audioFilename,
+              title: z.string().min(1).max(200).optional(),
+              artist: z.string().min(1).max(200).optional(),
+              cover: imageFilename.optional(),
               caption: z.string().max(500).optional(),
             })
             .strict(),

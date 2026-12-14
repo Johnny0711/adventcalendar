@@ -53,6 +53,7 @@ describe('house calendar and protected door transitions', () => {
     });
     host.remove();
     vi.useRealTimers();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
   async function render(path = '/') {
@@ -217,6 +218,194 @@ describe('house calendar and protected door transitions', () => {
     await render('/day/1');
     expect(host.textContent).toContain(content.title);
     expect(host.querySelector('.house-scene')).toBeNull();
+  });
+  it('plays song files through private media URLs and falls back gracefully when embedded artwork is absent', async () => {
+    fetchMock.mockImplementation((url: string) =>
+      url === '/api/unlocked'
+        ? response(overview)
+        : response({
+            ...content,
+            blocks: [
+              {
+                type: 'song',
+                src: 'our-song.mp3',
+                title: 'Our song',
+                artist: 'Someone special',
+                caption: 'Press play',
+              },
+            ],
+          }),
+    );
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn(() => ({ matches: true })),
+    );
+    await render('/day/1');
+    expect(host.querySelector('.song-details h2')?.textContent).toBe(
+      'Our song',
+    );
+    expect(host.querySelector('.song-artist')?.textContent).toBe(
+      'Someone special',
+    );
+    const audio = host.querySelector('audio')!;
+    expect(audio.getAttribute('src')).toBe('/api/media/1/our-song.mp3');
+    expect(audio.hasAttribute('controls')).toBe(true);
+    expect(audio.hasAttribute('autoplay')).toBe(false);
+    expect(audio.getAttribute('preload')).toBe('metadata');
+    const cover = host.querySelector('.song-artwork img')!;
+    expect(cover.getAttribute('src')).toBe('/api/media/1/our-song.mp3/cover');
+    await act(async () => {
+      cover.dispatchEvent(new Event('error'));
+    });
+    expect(host.querySelector('.song-artwork img')).toBeNull();
+    expect(host.querySelector('.song-placeholder')).not.toBeNull();
+    expect(host.querySelector('audio')).toBe(audio);
+    await act(async () => {
+      audio.dispatchEvent(new Event('error'));
+    });
+    expect(host.textContent).toContain('This song couldn’t be loaded');
+    await act(async () => {
+      audio.dispatchEvent(new Event('loadedmetadata'));
+    });
+    expect(host.textContent).not.toContain('This song couldn’t be loaded');
+  });
+  it('uses an optional local cover first, then embedded artwork, then the music placeholder', async () => {
+    fetchMock.mockImplementation((url: string) =>
+      url === '/api/unlocked'
+        ? response(overview)
+        : response({
+            ...content,
+            blocks: [{ type: 'song', src: 'song.m4a', cover: 'cover.jpg' }],
+          }),
+    );
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn(() => ({ matches: true })),
+    );
+    await render('/day/1');
+    expect(host.querySelector('.song-details h2')?.textContent).toBe('Song');
+    const cover = () => host.querySelector('.song-artwork img')!;
+    expect(cover().getAttribute('src')).toBe('/api/media/1/cover.jpg');
+    await act(async () => {
+      cover().dispatchEvent(new Event('error'));
+    });
+    expect(cover().getAttribute('src')).toBe('/api/media/1/song.m4a/cover');
+    await act(async () => {
+      cover().dispatchEvent(new Event('error'));
+    });
+    expect(cover()).toBeNull();
+    expect(host.querySelector('.song-placeholder')).not.toBeNull();
+  });
+  it('supports compact playback controls, seeking, mute and end-of-track state', async () => {
+    fetchMock.mockImplementation((url: string) =>
+      url === '/api/unlocked'
+        ? response(overview)
+        : response({
+            ...content,
+            blocks: [{ type: 'song', src: 'song.mp3', title: 'Our song' }],
+          }),
+    );
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn(() => ({ matches: true })),
+    );
+    const play = vi
+      .spyOn(HTMLMediaElement.prototype, 'play')
+      .mockImplementation(function (this: HTMLMediaElement) {
+        Object.defineProperty(this, 'paused', {
+          value: false,
+          configurable: true,
+        });
+        this.dispatchEvent(new Event('play'));
+        this.dispatchEvent(new Event('playing'));
+        return Promise.resolve();
+      });
+    const pause = vi
+      .spyOn(HTMLMediaElement.prototype, 'pause')
+      .mockImplementation(function (this: HTMLMediaElement) {
+        Object.defineProperty(this, 'paused', {
+          value: true,
+          configurable: true,
+        });
+        this.dispatchEvent(new Event('pause'));
+      });
+    await render('/day/1');
+    const audio = host.querySelector('audio')!;
+    const range = host.querySelector<HTMLInputElement>('.song-seek input')!;
+    expect(range.disabled).toBe(true);
+    Object.defineProperty(audio, 'duration', {
+      value: 215,
+      configurable: true,
+    });
+    await act(async () => {
+      audio.dispatchEvent(new Event('loadedmetadata'));
+    });
+    expect(range.disabled).toBe(false);
+    expect(host.querySelector('.song-times')?.textContent).toContain('3:35');
+    await click('.song-play');
+    expect(play).toHaveBeenCalledOnce();
+    expect(host.querySelector('.song-play')?.getAttribute('aria-label')).toBe(
+      'Pause Our song',
+    );
+    await act(async () => {
+      audio.currentTime = 65;
+      audio.dispatchEvent(new Event('timeupdate'));
+    });
+    expect(range.value).toBe('65');
+    expect(host.querySelector('.song-times')?.textContent).toContain('1:05');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        'value',
+      )!.set!.call(range, '105');
+      range.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(audio.currentTime).toBe(105);
+    await click('.song-mute');
+    expect(audio.muted).toBe(true);
+    expect(host.querySelector('.song-mute')?.getAttribute('aria-label')).toBe(
+      'Unmute Our song',
+    );
+    await click('.song-mute');
+    expect(audio.muted).toBe(false);
+    await click('.song-play');
+    expect(pause).toHaveBeenCalledOnce();
+    expect(host.querySelector('.song-play')?.getAttribute('aria-label')).toBe(
+      'Play Our song',
+    );
+    await click('.song-play');
+    await act(async () => {
+      audio.dispatchEvent(new Event('ended'));
+    });
+    expect(host.querySelector('.song-play')?.getAttribute('aria-label')).toBe(
+      'Play Our song',
+    );
+  });
+  it('handles a rejected play request and permits retry', async () => {
+    fetchMock.mockImplementation((url: string) =>
+      url === '/api/unlocked'
+        ? response(overview)
+        : response({ ...content, blocks: [{ type: 'song', src: 'song.mp3' }] }),
+    );
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn(() => ({ matches: true })),
+    );
+    const play = vi
+      .spyOn(HTMLMediaElement.prototype, 'play')
+      .mockRejectedValue(new Error('Unavailable'));
+    await render('/day/1');
+    await click('.song-play');
+    expect(host.textContent).toContain('This song couldn’t be loaded');
+    play.mockImplementation(function (this: HTMLMediaElement) {
+      this.dispatchEvent(new Event('play'));
+      return Promise.resolve();
+    });
+    await click('.song-play');
+    expect(host.textContent).not.toContain('This song couldn’t be loaded');
+    expect(host.querySelector('.song-play')?.getAttribute('aria-label')).toBe(
+      'Pause Song',
+    );
   });
   it('shows and retries an overview failure without inventing unlocked days', async () => {
     let failed = false;

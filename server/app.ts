@@ -10,7 +10,13 @@ import path from 'node:path';
 import type { FastifyRequest } from 'fastify';
 import { config, released, type Config } from './config.js';
 import { database, hash, secret, type DB } from './db.js';
-import { mediaFilename, loadContent, safeFile } from './content.js';
+import {
+  audioFilename,
+  mediaFilename,
+  loadContent,
+  safeFile,
+} from './content.js';
+import { songArtwork } from './song-artwork.js';
 const validSecret = /^[A-Za-z0-9_-]{43}$/;
 const dayNumber = (s: string) =>
   /^(0?[1-9]|1[0-9]|2[0-4])$/.test(s) ? Number(s) : 0;
@@ -202,6 +208,39 @@ export async function buildApp(
     html: 'text/html; charset=utf-8',
   };
   app.get<{ Params: { day: string; filename: string } }>(
+    '/api/media/:day/:filename/cover',
+    async (req, reply) => {
+      const day = dayNumber(req.params.day),
+        name = req.params.filename;
+      if (!day || !audioFilename.safeParse(name).success)
+        return reply.code(400).send({ error: 'Invalid song path' });
+      if (!authorized(req, day))
+        return reply
+          .code(401)
+          .send({ error: 'Scan this day’s QR code to open it.' });
+      if (!released(day, c, now()))
+        return reply.code(423).send({ error: 'Not yet' });
+      const content = await loadContent(c.content, day);
+      if (
+        !content.blocks.some(
+          (block) => block.type === 'song' && block.src === name,
+        )
+      )
+        return reply.code(404).send({ error: 'Song not found' });
+      let file: string;
+      try {
+        file = await safeFile(c.media, [String(day).padStart(2, '0'), name]);
+        if (!(await stat(file)).isFile())
+          return reply.code(404).send({ error: 'Song not found' });
+      } catch {
+        return reply.code(404).send({ error: 'Song not found' });
+      }
+      const artwork = await songArtwork(file);
+      if (!artwork) return reply.code(404).send({ error: 'No cover artwork' });
+      return reply.type(artwork.type).send(artwork.data);
+    },
+  );
+  app.get<{ Params: { day: string; filename: string } }>(
     '/api/media/:day/:filename',
     async (req, reply) => {
       const day = dayNumber(req.params.day),
@@ -218,7 +257,9 @@ export async function buildApp(
       const isHtml = name.endsWith('.html');
       if (
         !content.blocks.some(
-          (b) => 'src' in b && b.src === name && (!isHtml || b.type === 'html'),
+          (b) =>
+            ('src' in b && b.src === name && (!isHtml || b.type === 'html')) ||
+            (b.type === 'song' && b.cover === name),
         )
       )
         return reply.code(404).send({ error: 'Media not found' });

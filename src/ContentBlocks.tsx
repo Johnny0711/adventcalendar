@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { DayContent } from '../server/content';
 import { Coupon } from './Coupon';
+import { Song } from './Song';
 
 function Quiz({
   block,
@@ -43,6 +44,14 @@ export function ContentBlocks({ content }: { content: DayContent }) {
             ? `/api/media/${content.day}/${encodeURIComponent(block.src)}`
             : '';
         switch (block.type) {
+          case 'song':
+            return (
+              <Song
+                key={`${index}:${content.day}:${block.src}:${block.cover ?? ''}`}
+                block={block}
+                day={content.day}
+              />
+            );
           case 'html':
             return (
               <figure className="interactive-content media-frame" key={index}>
